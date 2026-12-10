@@ -1,0 +1,521 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codebg}{RGB}{247,247,249}
+\definecolor{codekw}{RGB}{0,70,160}
+\definecolor{codecm}{RGB}{110,120,110}
+\definecolor{codestr}{RGB}{160,40,40}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecm}\itshape,
+  stringstyle=\color{codestr},
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{black!15},
+  breaklines=true, showstringspaces=false,
+  columns=fullflexible, keepspaces=true,
+  xleftmargin=4pt, xrightmargin=4pt,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {ç}{{\c c}}1
+           {É}{{\'E}}1 {ù}{{\`u}}1 {î}{{\^i}}1 {ô}{{\^o}}1 {·}{{$\cdot$}}1
+}
+
+\newcommand{\vx}{\mathbf{x}}
+\newcommand{\vw}{\mathbf{w}}
+\newcommand{\sgn}{\operatorname{signe}}
+
+\definecolor{usmsblue}{RGB}{0,84,159}
+\definecolor{usmsorange}{RGB}{240,120,20}
+
+\begin{document}
+
+%=========================== PAGE DE GARDE ===========================
+\begin{titlepage}
+\centering
+\includegraphics[width=0.36\textwidth]{figures/logo_usms.png}\\[0.6cm]
+{\large\textsc{Université Sultan Moulay Slimane}}\\[2pt]
+{\large École Supérieure de l'Éducation et de la Formation -- Béni Mellal}\\[0.5cm]
+{\large Master : \textbf{ITIAIP}}\\[2pt]
+{\normalsize Module : Apprentissage Profond et Réseaux de Neurones}
+
+\vspace{1.6cm}
+{\color{usmsorange}\rule{\linewidth}{1.2pt}}\\[0.5cm]
+{\LARGE\bfseries\color{usmsblue} TP/TD 1 : Le Perceptron de\\[6pt] Frank Rosenblatt (1958)}\\[0.4cm]
+{\large Rapport de solution}\\[0.3cm]
+{\color{usmsorange}\rule{\linewidth}{1.2pt}}
+
+\vfill
+\begin{minipage}[t]{0.47\textwidth}
+\begin{flushleft}\large
+\emph{Réalisé par :}\\[4pt]
+\textbf{Hamid TAMAR}
+\end{flushleft}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.47\textwidth}
+\begin{flushright}\large
+\emph{Encadré par :}\\[4pt]
+\textbf{Pr. L. DAOUDI}
+\end{flushright}
+\end{minipage}
+
+\vspace{2cm}
+{\large Année universitaire 2026--2027}
+\end{titlepage}
+
+\begin{abstract}
+Ce rapport présente la solution complète du TP sur le perceptron de Rosenblatt.
+Nous implémentons le modèle (version boucle puis vectorisée avec NumPy), les métriques
+d'évaluation et la règle d'apprentissage. Nous étudions ensuite l'influence du taux
+d'apprentissage et de l'initialisation, l'effet de la normalisation des caractéristiques
+à la lumière du théorème de Novikoff, puis les limites du perceptron monocouche face au
+problème XOR et deux façons de les dépasser. Une comparaison avec \texttt{scikit-learn}
+conclut le travail. Tous les résultats numériques proviennent de l'exécution du code.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{Représentation du modèle du perceptron}
+
+\subsection{Données et convention du biais}
+Le jeu de données du TD1 contient $m=4$ exemples décrits par $n=3$ caractéristiques,
+avec des étiquettes $y^{(i)}\in\{-1,+1\}$. Pour unifier les calculs, on ajoute une entrée
+constante $x_0=1$ associée au poids $w_0=b$, de sorte que $\vx^{(i)}\in\mathbb{R}^{n+1}$
+et $\vw=(w_0,\dots,w_n)^T$.
+
+\begin{lstlisting}
+X_train = np.array([[1, 0, 4],
+                    [2, 0, 4],
+                    [1, 0, 2],
+                    [4, 0, 1]], dtype=float)
+y_train = np.array([1, 1, -1, -1], dtype=float)
+
+def add_bias(X):
+    m = X.shape[0]
+    return np.hstack([np.ones((m, 1)), X])   # (m, n) -> (m, n+1)
+\end{lstlisting}
+
+La matrice augmentée obtenue est de forme $(4,4)$ :
+\[
+\mathbf{X}_b=\begin{pmatrix}1&1&0&4\\1&2&0&4\\1&1&0&2\\1&4&0&1\end{pmatrix},\qquad
+\mathbf{y}=\begin{pmatrix}1\\1\\-1\\-1\end{pmatrix}.
+\]
+
+\subsection{Activation et prédiction}
+Le perceptron calcule le potentiel $z=\vw\cdot\vx=\sum_{j=0}^{n}w_jx_j$ puis
+$\hat y=\sgn(z)$, avec $\sgn(z)=+1$ si $z\ge 0$ et $-1$ sinon.
+
+\begin{lstlisting}
+def activation_signe(z):
+    return np.where(z >= 0, 1.0, -1.0)
+
+def predict_one_example_loop(x, w):
+    z = 0.0
+    for j in range(x.shape[0]):      # j = 0, 1, ..., n
+        z = z + w[j] * x[j]
+    return activation_signe(z)
+
+def predict(X_b, w):
+    return activation_signe(np.dot(X_b, w))   # (m, n+1)·(n+1,) -> (m,)
+\end{lstlisting}
+
+Avec les poids du TD1 $\vw=(-2{,}4;\,-1{,}2;\,0;\,1{,}6)$, les potentiels valent
+$z=(2{,}8;\;1{,}6;\;-0{,}4;\;-5{,}6)$, d'où les prédictions $\hat{\mathbf y}=(1,1,-1,-1)$,
+identiques aux étiquettes : les quatre exemples sont bien classés.
+
+\paragraph{Question : peut-on appliquer \texttt{predict\_one\_example\_loop} à toute la matrice ?}
+Non. La fonction \texttt{predict} vectorisée fonctionne sans modification pour un exemple
+(vecteur $\to$ scalaire) comme pour une matrice (produit matrice--vecteur $\to$ vecteur
+de taille $m$), et elle est bien plus rapide car le calcul est délégué à NumPy.
+En revanche, \texttt{predict\_one\_example\_loop} suppose que \texttt{x} est \emph{un seul}
+vecteur : appliquée à $\mathbf{X}_b$, \texttt{x[j]} désigne la \emph{ligne} $j$ (un exemple
+entier) et non la caractéristique $j$. Le calcul $\sum_j w_j\,\mathbf{X}_{j,:}$ mélange les
+exemples et renvoie ici \texttt{[-1, 1, 1, -1]}, un résultat sans signification. Aucune
+erreur n'est levée uniquement parce que, par coïncidence, $m=n+1=4$ ; avec $m>n+1$ on
+obtiendrait une \texttt{IndexError}.
+
+%=====================================================================
+\section{Mesure de l'erreur et taux d'exactitude}
+
+On évalue le classifieur par le nombre d'erreurs $E(\vw)$, l'exactitude
+$\mathrm{Acc}(\vw)=1-E(\vw)/m$ et le critère de Rosenblatt
+\[
+J(\vw)=\sum_{i=1}^{m}\max\bigl(0,\,-y^{(i)}\,\vw\cdot\vx^{(i)}\bigr).
+\]
+
+\begin{lstlisting}
+def compute_errors_loop(X_b, y, w):
+    errors = 0
+    for i in range(X_b.shape[0]):
+        if predict_one_example_loop(X_b[i], w) != y[i]:
+            errors += 1
+    return errors
+
+def compute_metrics(X_b, y, w):
+    z = X_b @ w
+    y_hat = activation_signe(z)
+    errors = int(np.sum(y_hat != y))
+    accuracy = float(np.mean(y_hat == y))
+    cost = float(np.sum(np.maximum(0, -y * z)))
+    return errors, accuracy, cost
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Poids & Erreurs & Exactitude & $J(\vw)$ \\
+\midrule
+$\vw_{\text{init}}=(-2{,}4;\,-1{,}2;\,0;\,1{,}6)$ & 0 & 1{,}0 & 0{,}0 \\
+$\vw=\mathbf 0$ & 2 & 0{,}5 & 0{,}0 \\
+\bottomrule
+\end{tabular}
+\caption{Métriques obtenues (identiques en version boucle et vectorisée).}
+\end{table}
+
+Avec des poids nuls, $z=0$ pour tous les exemples, donc $\hat y=+1$ partout : les deux
+exemples négatifs sont mal classés. Le coût vaut pourtant $0$ car
+$\max(0,-y\cdot 0)=0$ : le critère de Rosenblatt ne pénalise pas les points situés
+exactement sur l'hyperplan, ce qui montre qu'un coût nul n'implique pas une classification
+parfaite.
+
+%=====================================================================
+\section{Algorithme d'apprentissage de Rosenblatt}
+
+À chaque exemple mal classé, les poids sont corrigés en ligne :
+\[
+\vw\leftarrow\vw+\eta\,\bigl(y^{(i)}-\hat y^{(i)}\bigr)\,\vx^{(i)},
+\]
+ce qui revient à $\vw\leftarrow\vw+2\eta\,y^{(i)}\vx^{(i)}$ en cas d'erreur, et à aucune
+modification sinon. L'apprentissage s'arrête dès qu'une époque complète se termine sans erreur.
+
+\begin{lstlisting}
+def train_perceptron(X_b, y, w_in, eta=0.2, max_epochs=100, verbose=True):
+    m = X_b.shape[0]
+    w = copy.deepcopy(np.asarray(w_in)).astype(float)
+    history = {"errors": [], "params": [], "epochs": []}
+    for epoch in range(1, max_epochs + 1):
+        errors = 0
+        for i in range(m):
+            y_hat = predict(X_b[i], w)
+            if y_hat != y[i]:
+                w = w + eta * (y[i] - y_hat) * X_b[i]
+                errors += 1
+        history["errors"].append(errors)
+        history["params"].append(w.copy())
+        history["epochs"].append(epoch)
+        if errors == 0:
+            break
+    return w, history
+\end{lstlisting}
+
+\subsection{Entraînement sur les données du TD1}
+Avec $\vw^{(0)}=\mathbf 0$ et $\eta=0{,}2$, l'algorithme converge à l'\textbf{époque 15}
+vers $\vw=(-2{,}4;\,-1{,}2;\,0;\,1{,}6)$, exactement le résultat du calcul manuel du TD1.
+Le tableau~\ref{tab:trace} donne l'évolution des poids à la fin de chaque époque.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{cccccc@{\hspace{1.2cm}}cccccc}
+\toprule
+Ép. & Err. & $w_0$ & $w_1$ & $w_2$ & $w_3$ & Ép. & Err. & $w_0$ & $w_1$ & $w_2$ & $w_3$\\
+\midrule
+1 & 1 & $-0{,}4$ & $-0{,}4$ & 0 & $-0{,}8$ & 9  & 1 & $-1{,}6$ & $-1{,}2$ & 0 & 0{,}8\\
+2 & 2 & $-0{,}4$ & $-0{,}4$ & 0 & 0        & 10 & 2 & $-1{,}6$ & $-0{,}8$ & 0 & 1{,}6\\
+3 & 2 & $-0{,}4$ & $-0{,}4$ & 0 & 0{,}8    & 11 & 1 & $-2{,}0$ & $-1{,}2$ & 0 & 0{,}8\\
+4 & 1 & $-0{,}8$ & $-0{,}8$ & 0 & 0        & 12 & 2 & $-2{,}0$ & $-0{,}8$ & 0 & 1{,}6\\
+5 & 2 & $-0{,}8$ & $-0{,}8$ & 0 & 0{,}8    & 13 & 1 & $-2{,}4$ & $-1{,}2$ & 0 & 0{,}8\\
+6 & 1 & $-1{,}2$ & $-1{,}2$ & 0 & 0        & 14 & 2 & $-2{,}4$ & $-1{,}2$ & 0 & 1{,}6\\
+7 & 2 & $-1{,}2$ & $-1{,}2$ & 0 & 0{,}8    & \textbf{15} & \textbf{0} & $\mathbf{-2{,}4}$ & $\mathbf{-1{,}2}$ & \textbf{0} & \textbf{1{,}6}\\
+8 & 2 & $-1{,}2$ & $-0{,}8$ & 0 & 1{,}6    & & & & & & \\
+\bottomrule
+\end{tabular}
+\caption{Trace de l'apprentissage ($\eta=0{,}2$, $\vw^{(0)}=\mathbf 0$).}
+\label{tab:trace}
+\end{table}
+
+On remarque que $w_2$ reste nul tout au long de l'apprentissage : la caractéristique $x_2$
+vaut $0$ pour tous les exemples, elle n'est donc jamais mise à jour et n'a aucune influence.
+La frontière de décision se réduit à la droite $w_0+w_1x_1+w_3x_3=0$ dans le plan
+$(x_1,x_3)$, soit $x_3=(2{,}4+1{,}2\,x_1)/1{,}6=1{,}5+0{,}75\,x_1$ (figure~\ref{fig:td1}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/td1_erreurs_frontiere.pdf}
+\caption{Gauche : nombre d'erreurs par époque. Droite : exemples d'entraînement dans le
+plan $(x_1,x_3)$ et droite séparatrice apprise.}
+\label{fig:td1}
+\end{figure}
+
+%=====================================================================
+\section{Taux d'apprentissage et initialisation}
+
+On génère $m=60$ points 2D linéairement séparables (deux nuages gaussiens centrés en
+$(3,3)$ et $(-1,-1)$, figure~\ref{fig:2d}) et on entraîne le perceptron pour
+$\eta\in\{1;\,0{,}1;\,0{,}001\}$ avec deux initialisations.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{figures/donnees_2d.pdf}
+\caption{Jeu de données 2D linéairement séparable.}
+\label{fig:2d}
+\end{figure}
+
+\begin{lstlisting}
+for e in [1.0, 0.1, 0.001]:
+    w_A, h_A = train_perceptron(X_2d_b, y_2d, np.zeros(3), eta=e,
+                                max_epochs=1000, verbose=False)
+    w_B, h_B = train_perceptron(X_2d_b, y_2d, np.array([3.0, -5.0, 5.0]), eta=e,
+                                max_epochs=1000, verbose=False)
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ccccc}
+\toprule
+ & \multicolumn{2}{c}{A : $\vw^{(0)}=\mathbf 0$} & \multicolumn{2}{c}{B : $\vw^{(0)}=(3,-5,5)$}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+$\eta$ & Époques & $\vw$ final & Époques & $\vw$ final\\
+\midrule
+$1$      & 2 & $(-2{,}00;\ 3{,}65;\ 2{,}13)$ & 3    & $(-3{,}00;\ 7{,}35;\ 6{,}46)$\\
+$0{,}1$  & 2 & $(-0{,}20;\ 0{,}37;\ 0{,}21)$ & 13   & $(-2{,}40;\ 1{,}55;\ 4{,}44)$\\
+$0{,}001$& 2 & $(-0{,}002;\ 0{,}004;\ 0{,}002)$ & $>1000$ & non convergé (1 erreur)\\
+\bottomrule
+\end{tabular}
+\caption{Nombre d'époques jusqu'à la convergence selon $\eta$ et l'initialisation.}
+\end{table}
+
+\paragraph{Analyse.}
+\begin{itemize}[leftmargin=*]
+\item \textbf{Expérience A.} Le nombre d'époques est le même pour tous les $\eta$ et les
+poids finaux sont simplement proportionnels à $\eta$. En effet, partant de
+$\vw^{(0)}=\mathbf 0$, chaque mise à jour ajoute $2\eta\,y^{(i)}\vx^{(i)}$, donc à tout
+instant $\vw=\eta\,\mathbf v$ avec $\mathbf v=\sum 2y^{(i)}\vx^{(i)}$ indépendant de
+$\eta$. Comme $\sgn(\eta\,\mathbf v\cdot\vx)=\sgn(\mathbf v\cdot\vx)$ pour tout $\eta>0$,
+les prédictions, donc la suite des erreurs et des mises à jour, sont strictement
+identiques : $\eta$ ne change que l'échelle de $\vw$, pas l'orientation de l'hyperplan.
+\item \textbf{Expérience B.} On a maintenant $\vw=\vw^{(0)}+\eta\,\mathbf v$ et
+l'invariance d'échelle disparaît. L'initialisation $(3,-5,5)$ ne sépare pas les données ;
+plus $\eta$ est petit, plus il faut de corrections pour « effacer » cette mauvaise
+initialisation : 3 époques pour $\eta=1$, 13 pour $\eta=0{,}1$ et plus de 1000 pour
+$\eta=0{,}001$.
+\item \textbf{Conclusion.} Pour le perceptron, seule compte la taille de $\eta$
+\emph{relativement} à la norme de l'initialisation. Avec une initialisation nulle, on
+peut prendre $\eta=1$ sans perte de généralité.
+\end{itemize}
+
+%=====================================================================
+\section{Normalisation des caractéristiques}
+
+On considère un problème immobilier où $x_1$ (surface, entre 515 et 2451~m$^2$) et
+$x_2$ (nombre de chambres, entre 1{,}1 et 5{,}8) ont des échelles très différentes.
+On applique la standardisation $x_j\leftarrow(x_j-\mu_j)/\sigma_j$ \emph{avant}
+l'ajout de la colonne de biais (car l'écart type de $x_0$ est nul).
+
+\begin{lstlisting}
+def zscore_normalize_features(X):
+    mu = np.mean(X, axis=0)
+    sigma = np.std(X, axis=0)
+    X_norm = (X - mu) / sigma
+    return X_norm, mu, sigma
+\end{lstlisting}
+
+On obtient $\boldsymbol\mu=(1539{,}62;\ 3{,}39)$ et $\boldsymbol\sigma=(562{,}50;\ 1{,}31)$.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Données & Époques & Exactitude & Rayon $R$ & Poids finaux\\
+\midrule
+Brutes       & 5000 (max, non convergé) & 0{,}50 & $\approx 2451$ & --\\
+Normalisées  & \textbf{4}               & \textbf{1{,}00} & $\approx 2{,}42$ & $(0{,}20;\ 0{,}79;\ 0{,}68)$\\
+\bottomrule
+\end{tabular}
+\caption{Effet de la normalisation ($\eta=0{,}1$, $\vw^{(0)}=\mathbf 0$).}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/normalisation.pdf}
+\caption{Nombre d'erreurs par époque sur données brutes (gauche) et normalisées (droite).}
+\end{figure}
+
+\paragraph{Explication par le théorème de Novikoff.}
+Si les données sont séparables avec une marge géométrique $\gamma>0$, le nombre de mises à
+jour du perceptron est borné par
+\[
+k\le\left(\frac{R}{\gamma}\right)^2,\qquad R=\max_i\|\vx^{(i)}\|.
+\]
+\begin{itemize}[leftmargin=*]
+\item Sur les données brutes, $R\approx 2451$ est dominé par la surface, alors que la marge
+$\gamma$ est minuscule : la frontière dépend aussi du nombre de chambres (échelle $\approx 1$)
+et du biais ($x_0=1$). Le rapport $R/\gamma$ est énorme et la borne devient astronomique.
+\item Concrètement, une mise à jour modifie $w_1$ d'environ $\pm 2\eta x_1\approx\pm 200$,
+mais $w_0$ de $\pm 0{,}2$ et $w_2$ de $\pm 1$ seulement : la frontière oscille brutalement
+selon $x_1$ et il faudrait un nombre gigantesque de corrections pour ajuster finement le
+biais et $w_2$.
+\item Après standardisation, les caractéristiques sont centrées et de même échelle :
+$R\approx 2{,}4$ et $\gamma$ devient comparable à $R$, d'où une borne faible et une
+convergence en 4 époques.
+\end{itemize}
+La normalisation ne modifie pas la séparabilité des données, mais elle améliore fortement le
+\emph{conditionnement} du problème. Pour prédire de nouveaux exemples, il faut les normaliser
+avec les mêmes $\boldsymbol\mu$ et $\boldsymbol\sigma$ que ceux calculés sur l'ensemble
+d'entraînement.
+
+%=====================================================================
+\section{Limites du perceptron : XOR}
+
+\subsection{Portes logiques ET, OU et XOR}
+
+\begin{lstlisting}
+for nom, y_logic in [("ET", y_and), ("OU", y_or), ("XOR", y_xor)]:
+    w_l, h_l = train_perceptron(X_logic_b, y_logic, np.zeros(3),
+                                eta=0.2, max_epochs=50, verbose=False)
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Porte & Convergé & Époques & $\vw$ final & Prédictions (cibles)\\
+\midrule
+ET  & oui & 4  & $(-0{,}8;\ 0{,}8;\ 0{,}4)$ & $(-1,-1,-1,1)$ \ $\checkmark$\\
+OU  & oui & 4  & $(-0{,}4;\ 0{,}4;\ 0{,}4)$ & $(-1,1,1,1)$ \ $\checkmark$\\
+XOR & non & 50 & $(0;\ -0{,}4;\ 0)$         & $(1,1,-1,-1)$ au lieu de $(-1,1,1,-1)$\\
+\bottomrule
+\end{tabular}
+\caption{Apprentissage des portes logiques ($\eta=0{,}2$).}
+\end{table}
+
+\paragraph{Pourquoi XOR ne converge pas.}
+ET et OU sont linéairement séparables et convergent en 4 époques. Pour XOR, les poids
+oscillent indéfiniment. Supposons qu'une droite $w_0+w_1x_1+w_2x_2$ sépare XOR :
+\[
+\begin{aligned}
+(0,0)\mapsto-1 &: w_0<0, & (1,0)\mapsto+1 &: w_0+w_1\ge 0,\\
+(0,1)\mapsto+1 &: w_0+w_2\ge 0, & (1,1)\mapsto-1 &: w_0+w_1+w_2<0.
+\end{aligned}
+\]
+En additionnant les deux inégalités du milieu, on obtient $2w_0+w_1+w_2\ge 0$, soit
+$w_0+w_1+w_2\ge -w_0>0$, ce qui contredit la dernière. XOR n'est donc \textbf{pas
+linéairement séparable}. Or le théorème de Novikoff ne garantit la convergence que si
+$\gamma>0$ ; ici aucun hyperplan n'existe et l'algorithme ne s'arrête jamais. C'est la
+critique formulée par Minsky et Papert (1969).
+
+\subsection{Solution 1 : \emph{feature engineering}}
+On projette les données dans un espace de dimension supérieure en ajoutant la caractéristique
+d'interaction $x_3=x_1x_2$ : $\Phi(x_1,x_2)=(1,\,x_1,\,x_2,\,x_1x_2)$.
+
+\begin{lstlisting}
+X_xor_poly = np.column_stack([X_logic[:, 0], X_logic[:, 1],
+                              X_logic[:, 0] * X_logic[:, 1]])
+X_xor_poly_b = add_bias(X_xor_poly)
+w_xor, hist_xor = train_perceptron(X_xor_poly_b, y_xor, np.zeros(4), eta=0.2, max_epochs=50)
+\end{lstlisting}
+
+Le perceptron converge à l'\textbf{époque 8} avec $\vw=(-0{,}4;\ 0{,}4;\ 0{,}4;\ -1{,}2)$ et
+prédit $(-1,1,1,-1)$, c'est-à-dire XOR exactement. On vérifie :
+$z(0,0)=-0{,}4$, $z(0,1)=z(1,0)=0$ (classé $+1$ car $z\ge0$), $z(1,1)=-0{,}8$.
+Dans l'espace augmenté, le problème est devenu linéairement séparable.
+
+\subsection{Solution 2 : perceptron multicouche}
+On utilise la décomposition $x_1\oplus x_2=(x_1\lor x_2)\land\neg(x_1\land x_2)$ et
+l'activation échelon $H(z)=\mathbb{1}[z>0]$ :
+\[
+h_1=H(-0{,}5+x_1+x_2)\ (\text{OU}),\quad
+h_2=H(-1{,}5+x_1+x_2)\ (\text{ET}),\quad
+y=H(-0{,}5+h_1-h_2).
+\]
+
+\begin{lstlisting}
+def predict_xor_mlp(X):
+    X_b = add_bias(X)
+    h1 = heaviside(X_b @ np.array([-0.5, 1.0, 1.0]))   # OU
+    h2 = heaviside(X_b @ np.array([-1.5, 1.0, 1.0]))   # ET
+    H_b = add_bias(np.column_stack([h1, h2]))
+    return heaviside(H_b @ np.array([-0.5, 1.0, -1.0])) # h1 ET (NON h2)
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cc|cc|c}
+\toprule
+$x_1$ & $x_2$ & $h_1$ (OU) & $h_2$ (ET) & $y$ (XOR)\\
+\midrule
+0&0&0&0&0\\ 0&1&1&0&1\\ 1&0&1&0&1\\ 1&1&1&1&0\\
+\bottomrule
+\end{tabular}
+\caption{Fonctionnement du réseau à une couche cachée : sortie \texttt{[0 1 1 0]}.}
+\end{table}
+
+La couche cachée transforme les entrées en une nouvelle représentation $(h_1,h_2)$ dans
+laquelle XOR devient linéairement séparable. C'est le principe fondamental des réseaux
+de neurones profonds : apprendre des représentations intermédiaires.
+
+%=====================================================================
+\section{Comparaison avec \texttt{scikit-learn}}
+
+\begin{lstlisting}
+scaler = StandardScaler()
+X_houses_sk = scaler.fit_transform(X_houses)
+clf = Perceptron(eta0=0.1, max_iter=5000, tol=None, shuffle=False, random_state=0)
+clf.fit(X_houses_sk, y_houses)
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Implémentation & Exactitude & $\vw=(w_0,w_1,w_2)$ & $\vw/\|\vw\|$\\
+\midrule
+Notre perceptron & 1{,}000 & $(0{,}20;\ 0{,}79;\ 0{,}68)$ & $(0{,}19;\ 0{,}74;\ 0{,}64)$\\
+\texttt{scikit-learn} & 1{,}000 & $(0{,}10;\ 0{,}42;\ 0{,}37)$ & $(0{,}17;\ 0{,}74;\ 0{,}65)$\\
+\bottomrule
+\end{tabular}
+\caption{Comparaison sur les données immobilières normalisées.}
+\end{table}
+
+\texttt{StandardScaler} donne exactement les mêmes $\boldsymbol\mu$ et $\boldsymbol\sigma$ que
+notre fonction. Les deux modèles classent parfaitement les données. Les poids diffèrent
+d'un facteur proche de 2, car \texttt{scikit-learn} applique la mise à jour
+$\vw\leftarrow\vw+\eta\,y\,\vx$ alors que notre règle $\eta(y-\hat y)\vx$ vaut
+$2\eta\,y\,\vx$. Une fois normalisés, les deux vecteurs ont pratiquement la même direction :
+ils définissent le même hyperplan séparateur (au facteur d'échelle près, sans effet sur
+$\sgn(\vw\cdot\vx)$).
+
+%=====================================================================
+\section{Conclusion}
+\begin{itemize}[leftmargin=*]
+\item Le perceptron de Rosenblatt s'implémente simplement ; la vectorisation NumPy
+(\texttt{np.dot}) rend le code à la fois plus concis et plus rapide.
+\item Sur des données linéairement séparables, l'algorithme converge en un nombre fini de
+mises à jour (théorème de Novikoff) ; on retrouve les poids du TD1 en 15 époques.
+\item Avec une initialisation nulle, $\eta$ n'a aucune influence sur la convergence ; avec
+une initialisation non nulle, un $\eta$ trop petit ralentit fortement l'apprentissage.
+\item La normalisation des caractéristiques est essentielle : elle réduit le rapport
+$R/\gamma$ et fait passer la convergence de plus de 5000 époques à 4.
+\item Le perceptron monocouche ne peut pas résoudre XOR (non séparable linéairement).
+On dépasse cette limite soit en ajoutant des caractéristiques non linéaires ($x_1x_2$),
+soit en empilant des couches de neurones, ce qui ouvre la voie aux réseaux multicouches.
+\end{itemize}
+
+\end{document}
